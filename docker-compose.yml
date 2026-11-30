@@ -1,0 +1,78 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: pygrid
+      POSTGRES_USER: pygrid
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pygrid_dev}
+    volumes: [postgres_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pygrid -d pygrid"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redis_data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  api:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://pygrid:${POSTGRES_PASSWORD:-pygrid_dev}@postgres:5432/pygrid
+      REDIS_URL: redis://redis:6379/0
+      DATA_DIR: /shared
+    volumes:
+      - ./data:/shared
+    ports: ["8000:8000"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+  worker-1:
+    build: ./backend
+    command: ["python", "-m", "pygrid.worker"]
+    environment: &worker-env
+      DATABASE_URL: postgresql+psycopg://pygrid:${POSTGRES_PASSWORD:-pygrid_dev}@postgres:5432/pygrid
+      REDIS_URL: redis://redis:6379/0
+      API_URL: http://api:8000
+      DATA_DIR: /shared
+      WORKER_ID: worker-1
+    volumes: ["./data:/shared"]
+    depends_on:
+      api: {condition: service_started}
+      redis: {condition: service_healthy}
+    restart: "no"
+  worker-2:
+    build: ./backend
+    command: ["python", "-m", "pygrid.worker"]
+    environment:
+      <<: *worker-env
+      WORKER_ID: worker-2
+      TASK_DELAY_SECONDS: "15"
+    volumes: ["./data:/shared"]
+    depends_on:
+      api: {condition: service_started}
+      redis: {condition: service_healthy}
+    restart: "no"
+  worker-3:
+    build: ./backend
+    command: ["python", "-m", "pygrid.worker"]
+    environment:
+      <<: *worker-env
+      WORKER_ID: worker-3
+    volumes: ["./data:/shared"]
+    depends_on:
+      api: {condition: service_started}
+      redis: {condition: service_healthy}
+    restart: "no"
+  frontend:
+    build: ./frontend
+    ports: ["5173:5173"]
+    depends_on: [api]
+volumes:
+  postgres_data:
+  redis_data:
